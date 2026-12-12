@@ -1,0 +1,74 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voxlatch"
+version = "1.0.0"
+description = "VoxLatch: Local GPU voice-call MCP server that lets autonomous AI agents call you directly over encrypted Telegram P2P WebRTC using offline neural TTS & STT."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12,<3.14"
+authors = [
+    { name = "robs12134" }
+]
+keywords = [
+    "voxlatch",
+    "mcp",
+    "model-context-protocol",
+    "voice-agent",
+    "telegram",
+    "webrtc",
+    "local-gpu",
+    "kokoro",
+    "faster-whisper",
+    "human-in-the-loop",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Communications :: Internet Phone",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "py-tgcalls[telethon]==4.0.0b6",
+    "ntgcalls==4.0.0b7",
+    "faster-whisper>=1.1.0",
+    "sherpa-onnx>=2.0.4",
+    "static-ffmpeg>=3.0",
+    "mcp>=2.0.0",
+    "httpx>=0.28.0",
+    "numpy>=2.0.0",
+    "python-dotenv>=1.0.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.34.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/robs12134/voxlatch"
+Repository = "https://github.com/robs12134/voxlatch"
+Issues = "https://github.com/robs12134/voxlatch/issues"
+
+[project.scripts]
+voxlatch-mcp = "telegram_call_mcp.mcp_server:main"
+voxlatch-daemon = "telegram_call_mcp.daemon:main"
+voxlatch-auth = "telegram_call_mcp.auth:main"
+telegram-call-mcp = "telegram_call_mcp.mcp_server:main"
+telegram-call-daemon = "telegram_call_mcp.daemon:main"
+telegram-call-auth = "telegram_call_mcp.auth:main"
+
+[tool.setuptools.packages.find]
+include = ["telegram_call_mcp*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
