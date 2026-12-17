@@ -162,6 +162,85 @@ async def send_telegram_message(
 
 
 @mcp.tool()
+async def send_telegram_video(
+    file_path: str,
+    caption: str = "",
+    target_user: str = "",
+    video_note: bool = False,
+    supports_streaming: bool = True,
+    wait_for_reply_seconds: int = 0,
+) -> str:
+    """Send a local video file (MP4, MOV, MKV, WebM, etc.) to the user on Telegram.
+
+    Automatically probes duration and resolution so Telegram renders an inline streamable video player.
+
+    Args:
+        file_path: Absolute or ~-relative path to the local video file.
+        caption: Optional caption displayed with the video.
+        target_user: Optional Telegram @username or numeric user ID override. Defaults to TELEGRAM_TARGET_USER.
+        video_note: If True, sends as a circular Telegram video note.
+        supports_streaming: If True (default), marks the video as streamable inline in Telegram.
+        wait_for_reply_seconds: Optional seconds to wait for a text or voice-note reply (0 = fire and forget).
+    """
+    base_url = await _ensure_daemon()
+    timeout = max(120.0, float(wait_for_reply_seconds) + 120.0)
+    payload = {
+        "file_path": file_path,
+        "media_type": "video",
+        "caption": caption,
+        "target_user": target_user,
+        "video_note": video_note,
+        "supports_streaming": supports_streaming,
+        "wait_for_reply_seconds": wait_for_reply_seconds,
+    }
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        resp = await client.post(f"{base_url}/media", json=payload)
+        resp.raise_for_status()
+        return _format_json(resp.json())
+
+
+@mcp.tool()
+async def send_telegram_audio(
+    file_path: str,
+    caption: str = "",
+    target_user: str = "",
+    voice_note: bool = False,
+    title: str = "",
+    performer: str = "",
+    wait_for_reply_seconds: int = 0,
+) -> str:
+    """Send a local audio file (MP3, WAV, OGG, M4A, FLAC, etc.) or voice note to the user on Telegram.
+
+    Automatically probes audio duration so Telegram renders an inline audio player or voice-note waveform.
+
+    Args:
+        file_path: Absolute or ~-relative path to the local audio file.
+        caption: Optional caption displayed with the audio file.
+        target_user: Optional Telegram @username or numeric user ID override. Defaults to TELEGRAM_TARGET_USER.
+        voice_note: If True, sends as a Telegram voice note bubble (recommended for OGG/Opus clips).
+        title: Optional track title shown in Telegram's audio player (defaults to filename stem).
+        performer: Optional artist/performer label shown in Telegram's audio player.
+        wait_for_reply_seconds: Optional seconds to wait for a text or voice-note reply (0 = fire and forget).
+    """
+    base_url = await _ensure_daemon()
+    timeout = max(120.0, float(wait_for_reply_seconds) + 120.0)
+    payload = {
+        "file_path": file_path,
+        "media_type": "audio",
+        "caption": caption,
+        "target_user": target_user,
+        "voice_note": voice_note,
+        "title": title,
+        "performer": performer,
+        "wait_for_reply_seconds": wait_for_reply_seconds,
+    }
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        resp = await client.post(f"{base_url}/media", json=payload)
+        resp.raise_for_status()
+        return _format_json(resp.json())
+
+
+@mcp.tool()
 async def get_telegram_status() -> str:
     """Check whether the Telegram caller daemon, Telegram login session, GPU TTS, and STT models are ready."""
     base_url = await _ensure_daemon()

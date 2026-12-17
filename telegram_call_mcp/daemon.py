@@ -44,6 +44,19 @@ class MessageRequest(BaseModel):
     wait_for_reply_seconds: int = Field(default=0, ge=0, le=600)
 
 
+class MediaRequest(BaseModel):
+    file_path: str = Field(..., min_length=1)
+    media_type: str = Field(..., pattern="^(video|audio)$")
+    caption: str = ""
+    target_user: str = ""
+    voice_note: bool = False
+    video_note: bool = False
+    supports_streaming: bool = True
+    title: str = ""
+    performer: str = ""
+    wait_for_reply_seconds: int = Field(default=0, ge=0, le=600)
+
+
 class _AppContainer:
     settings: Settings
     tts: LocalTTSEngine
@@ -122,6 +135,22 @@ async def send_message(req: MessageRequest) -> dict[str, Any]:
     return await state.engine.send_text_message(
         message=req.message,
         target_user=req.target_user or None,
+        wait_for_reply_seconds=req.wait_for_reply_seconds,
+    )
+
+
+@app.post("/media")
+async def send_media(req: MediaRequest) -> dict[str, Any]:
+    return await state.engine.send_media(
+        file_path=req.file_path,
+        media_type=req.media_type,
+        caption=req.caption,
+        target_user=req.target_user or None,
+        voice_note=req.voice_note,
+        video_note=req.video_note,
+        supports_streaming=req.supports_streaming,
+        title=req.title,
+        performer=req.performer,
         wait_for_reply_seconds=req.wait_for_reply_seconds,
     )
 

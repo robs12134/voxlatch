@@ -7,8 +7,14 @@ import struct
 import tempfile
 import unittest
 
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import av
 import ntgcalls
 import numpy as np
+from telethon.tl.types import DocumentAttributeAudio, DocumentAttributeVideo
 
 from telegram_call_mcp.audio_utils import (
     CALL_OUT_FRAME_BYTES,
@@ -21,9 +27,13 @@ from telegram_call_mcp.audio_utils import (
     resample_pcm16_mono,
 )
 from telegram_call_mcp.call_engine import (
+    TelegramCallEngine,
     _normalize_incoming_10ms_to_16k_mono,
+    _probe_media_metadata,
     classify_confirmation,
 )
+from telegram_call_mcp.config import Settings
+from telegram_call_mcp.daemon import MediaRequest
 from telegram_call_mcp.stt import HybridVAD
 
 RFC3526_PRIME = bytes.fromhex(
@@ -196,6 +206,136 @@ class TestLocalWebRTCLoopback(unittest.IsolatedAsyncioTestCase):
                     await peer.stop(user_id)
                 except Exception:
                     pass
+
+
+class TestMediaSending(unittest.IsolatedAsyncioTestCase):
+    def _write_test_wav(self, path: Path, seconds: float = 1.0) -> None:
+        import wave
+
+        sample_rate = 16000
+        n_samples = int(sample_rate * seconds)
+        t = np.arange(n_samples, dtype=np.float32) / sample_rate
+        pcm = (np.sin(2.0 * np.pi * 440.0 * t) * 12000.0).astype(np.int16).tobytes()
+        with wave.open(str(path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(pcm)
+
+    def _write_test_mp4(self, path: Path, width: int = 160, height: int = 120, frames: int = 15) -> None:
+        with av.open(str(path), mode="w") as container:
+            stream = container.add_stream("mpeg4", rate=15)
+            vctx = getattr(stream, "codec_context", stream)
+            vctx.width = width
+            vctx.height = height
+            vctx.pix_fmt = "yuv420p"
+            img = np.zeros((height, width, 3), dtype=np.uint8)
+            img[:, :, 1] = 180
+            for _ in range(frames):
+                frame = av.VideoFrame.from_ndarray(img, format="rgb24")
+                for packet in stream.encode(frame):
+                    container.mux(packet)
+            for packet in stream.encode():
+                container.mux(packet)
+
+    def _make_engine(self) -> TelegramCallEngine:
+        engine = TelegramCallEngine(Settings.load(), tts=None, stt=None)  # type: ignore[arg-type]
+        engine._authorized = True
+        engine.client = SimpleNamespace(
+            get_entity=AsyncMock(return_value=SimpleNamespace(id=123456, username="demo_user")),
+            send_file=AsyncMock(return_value=SimpleNamespace(id=999)),
+        )
+        return engine
+
+    async def test_send_video_probes_metadata_and_sets_video_attribute(self) -> None:
+        engine = self._make_engine()
+        with tempfile.TemporaryDirectory() as tmp:
+            video_path = Path(tmp) / "clip.mp4"
+            self._write_test_mp4(video_path, width=160, height=120, frames=15)
+
+            meta = _probe_media_metadata(video_path, "video")
+            self.assertEqual(meta["width"], 160)
+            self.assertEqual(meta["height"], 120)
+            self.assertGreater(meta["duration"], 0.5)
+
+            res = await engine.send_media(
+                file_path=str(video_path),
+                media_type="video",
+                caption="Build demo",
+                target_user="@demo_user",
+            )
+            self.assertEqual(res["status"], "sent")
+            self.assertEqual(res["media_type"], "video")
+            self.assertEqual(res["width"], 160)
+            self.assertEqual(res["height"], 120)
+            self.assertEqual(res["message_id"], 999)
+
+            _, kwargs = engine.client.send_file.await_args
+            self.assertEqual(kwargs["caption"], "Build demo")
+            self.assertTrue(kwargs["supports_streaming"])
+            self.assertFalse(kwargs["video_note"])
+            self.assertEqual(len(kwargs["attributes"]), 1)
+            attr = kwargs["attributes"][0]
+            self.assertIsInstance(attr, DocumentAttributeVideo)
+            self.assertEqual(attr.w, 160)
+            self.assertEqual(attr.h, 120)
+
+    async def test_send_audio_and_voice_note_attributes(self) -> None:
+        engine = self._make_engine()
+        with tempfile.TemporaryDirectory() as tmp:
+            audio_path = Path(tmp) / "summary.wav"
+            self._write_test_wav(audio_path, seconds=2.0)
+
+            res = await engine.send_media(
+                file_path=str(audio_path),
+                media_type="audio",
+                title="Daily Summary",
+                performer="VoxLatch",
+                target_user="@demo_user",
+            )
+            self.assertEqual(res["status"], "sent")
+            self.assertEqual(res["media_type"], "audio")
+            self.assertGreaterEqual(res["duration_seconds"], 1.9)
+
+            _, kwargs = engine.client.send_file.await_args
+            attr = kwargs["attributes"][0]
+            self.assertIsInstance(attr, DocumentAttributeAudio)
+            self.assertFalse(attr.voice)
+            self.assertEqual(attr.title, "Daily Summary")
+            self.assertEqual(attr.performer, "VoxLatch")
+
+            res_voice = await engine.send_media(
+                file_path=str(audio_path),
+                media_type="audio",
+                voice_note=True,
+                target_user="@demo_user",
+            )
+            self.assertEqual(res_voice["status"], "sent")
+            _, vkwargs = engine.client.send_file.await_args
+            self.assertTrue(vkwargs["voice_note"])
+            self.assertTrue(vkwargs["attributes"][0].voice)
+
+    async def test_send_media_missing_file_and_invalid_type(self) -> None:
+        engine = self._make_engine()
+        res_missing = await engine.send_media(
+            file_path="/nonexistent/path/video.mp4",
+            media_type="video",
+        )
+        self.assertEqual(res_missing["status"], "error")
+        self.assertIn("not found", res_missing["error"].lower())
+
+        res_bad = await engine.send_media(
+            file_path="/nonexistent/path/file.bin",
+            media_type="pdf",
+        )
+        self.assertEqual(res_bad["status"], "error")
+
+    def test_media_request_validation(self) -> None:
+        req = MediaRequest(file_path="/tmp/a.mp4", media_type="video", caption="hi")
+        self.assertEqual(req.media_type, "video")
+        self.assertTrue(req.supports_streaming)
+        with self.assertRaises(Exception):
+            MediaRequest(file_path="/tmp/a.txt", media_type="document")
 
 
 if __name__ == "__main__":

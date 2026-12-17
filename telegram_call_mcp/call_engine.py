@@ -31,6 +31,7 @@ from pytgcalls.types import (
 )
 from pytgcalls.types.raw import AudioParameters
 from telethon import TelegramClient, events
+from telethon.tl.types import DocumentAttributeAudio, DocumentAttributeVideo
 
 from .audio_utils import (
     CALL_OUT_FRAME_BYTES,
@@ -127,6 +128,31 @@ def _normalize_incoming_10ms_to_16k_mono(raw_pcm: bytes) -> bytes:
     if n >= 900:
         return mono_48k_to_mono_16k(raw_pcm)
     return raw_pcm
+
+
+def _probe_media_metadata(path: Path, media_type: str) -> dict[str, Any]:
+    """Extract duration (and video dimensions) using PyAV for native Telegram playback."""
+    meta: dict[str, Any] = {"duration": 0.0, "width": 0, "height": 0}
+    try:
+        import av
+
+        with av.open(str(path), mode="r") as container:
+            if container.duration:
+                meta["duration"] = max(0.0, float(container.duration) / 1_000_000.0)
+            if media_type == "video" and container.streams.video:
+                vstream = container.streams.video[0]
+                vctx = getattr(vstream, "codec_context", vstream)
+                meta["width"] = int(getattr(vctx, "width", 0) or 0)
+                meta["height"] = int(getattr(vctx, "height", 0) or 0)
+                if meta["duration"] <= 0.0 and vstream.duration and vstream.time_base:
+                    meta["duration"] = max(0.0, float(vstream.duration * vstream.time_base))
+            elif container.streams.audio:
+                astream = container.streams.audio[0]
+                if meta["duration"] <= 0.0 and astream.duration and astream.time_base:
+                    meta["duration"] = max(0.0, float(astream.duration * astream.time_base))
+    except Exception as exc:
+        logger.debug("Could not probe media metadata for %s: %s", path.name, exc)
+    return meta
 
 
 def _normalize_phrase(text: str) -> str:
@@ -448,6 +474,113 @@ class TelegramCallEngine:
             "target_user": display,
             "waited_seconds": wait_for_reply_seconds,
         }
+
+    async def send_media(
+        self,
+        file_path: str,
+        media_type: str,
+        caption: str = "",
+        target_user: str | None = None,
+        voice_note: bool = False,
+        video_note: bool = False,
+        supports_streaming: bool = True,
+        title: str = "",
+        performer: str = "",
+        wait_for_reply_seconds: int = 0,
+    ) -> dict[str, Any]:
+        """Send a local video or audio file to the target Telegram user."""
+        if not self._authorized or self.client is None:
+            return {
+                "status": "error",
+                "error": self._last_error or "Telegram client not authorized",
+            }
+        kind = media_type.strip().lower()
+        if kind not in {"video", "audio"}:
+            return {
+                "status": "error",
+                "error": f"Unsupported media_type {media_type!r}; expected 'video' or 'audio'",
+            }
+
+        path = Path(file_path).expanduser()
+        if not path.exists() or not path.is_file():
+            return {
+                "status": "error",
+                "error": f"Media file not found: {path}",
+            }
+
+        target_id, display = await self._resolve_target(target_user)
+        meta = await asyncio.to_thread(_probe_media_metadata, path, kind)
+        duration = float(meta["duration"])
+        attributes: list[Any] = []
+
+        if kind == "video":
+            attributes.append(
+                DocumentAttributeVideo(
+                    duration=duration,
+                    w=int(meta["width"]),
+                    h=int(meta["height"]),
+                    round_message=bool(video_note),
+                    supports_streaming=bool(supports_streaming and not video_note),
+                )
+            )
+            send_kwargs: dict[str, Any] = {
+                "caption": caption or None,
+                "attributes": attributes,
+                "video_note": bool(video_note),
+                "supports_streaming": bool(supports_streaming and not video_note),
+            }
+        else:
+            attributes.append(
+                DocumentAttributeAudio(
+                    duration=int(round(duration)),
+                    voice=bool(voice_note),
+                    title=(title.strip() or path.stem) if not voice_note else None,
+                    performer=performer.strip() or None,
+                )
+            )
+            send_kwargs = {
+                "caption": caption or None,
+                "attributes": attributes,
+                "voice_note": bool(voice_note),
+            }
+
+        sent = await self.client.send_file(target_id, str(path), **send_kwargs)
+        result: dict[str, Any] = {
+            "status": "sent",
+            "media_type": kind,
+            "file_name": path.name,
+            "file_size_bytes": path.stat().st_size,
+            "duration_seconds": round(duration, 2),
+            "target_user": display,
+            "message_id": sent.id,
+        }
+        if kind == "video" and meta["width"] and meta["height"]:
+            result["width"] = int(meta["width"])
+            result["height"] = int(meta["height"])
+
+        if wait_for_reply_seconds <= 0:
+            return result
+
+        reply_text, reply_source = await self._wait_for_telegram_reply(
+            target_id, wait_for_reply_seconds
+        )
+        if reply_text:
+            result.update(
+                {
+                    "status": "answered",
+                    "answer": reply_text,
+                    "source": reply_source,
+                }
+            )
+            return result
+
+        result.update(
+            {
+                "status": "no_reply",
+                "waited_seconds": wait_for_reply_seconds,
+            }
+        )
+        return result
 
     async def call_user(
         self,
