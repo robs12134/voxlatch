@@ -272,6 +272,12 @@ Example JSON response returned to the agent:
 ### `send_telegram_message`
 Sends a Telegram text message from the caller account (ideal for URLs, diffs, or non-urgent updates) and optionally waits `wait_for_reply_seconds` for a text or voice-note response.
 
+### `send_telegram_video`
+Sends a local video file (`MP4`, `MOV`, `MKV`, `WebM`, etc.) to the target user on Telegram. Automatically probes duration and resolution via `PyAV` (`DocumentAttributeVideo`, `supports_streaming=true`) so Telegram renders an inline streamable video player (or circular video note with `video_note=true`), with optional `caption` and `wait_for_reply_seconds`.
+
+### `send_telegram_audio`
+Sends a local audio file (`MP3`, `WAV`, `OGG`, `M4A`, `FLAC`, etc.) or Telegram voice note (`voice_note=true`) to the target user. Automatically probes duration via `PyAV` (`DocumentAttributeAudio`) and supports optional `caption`, `title`, `performer`, and `wait_for_reply_seconds`.
+
 ### `get_telegram_status`
 Returns the health of the local daemon, MTProto authorization state, GPU TTS reachability, active STT device (`cuda` / `cpu` / `unloaded`), host RAM headroom, and Silero VAD availability.
 

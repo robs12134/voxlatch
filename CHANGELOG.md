@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `send_telegram_video` and `send_telegram_audio` MCP tools, `POST /media` daemon endpoint, and `TelegramCallEngine.send_media()` for sending local video files, circular video notes, audio files, and voice notes with captions and optional reply waiting.
+- Automatic `PyAV` media metadata probing (`duration`, `width`, `height`) for native Telegram inline `DocumentAttributeVideo` and `DocumentAttributeAudio` playback.
+
 ## [1.0.0] - 2026-12-12
 
 ### Added
